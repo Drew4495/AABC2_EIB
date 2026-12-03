@@ -1,45 +1,43 @@
-
 #!/usr/bin/env bash
 set -euo pipefail
 
 # ==============================
-# Check Existing Atlas + Anatomical ROI Masks in Diffusion Space
+# Check Existing Atlas and Anatomical ROI Masks
 # ==============================
 # Purpose:
-# Load the subject's configuration and call a read-only Python validator.
-# The master pipeline decides whether to reuse or regenerate outputs.
-# This script does not generate or modify any files.
+# Determine whether the previously generated anatomical atlas and
+# anatomical ROI masks in diffusion space can be reused.
 #
-# Exit codes (returned by the Python validator):
-#   0 = Existing outputs are reusable
-#  10 = No prepared outputs exist; generation is needed
-#  11 = Partial or inconsistent outputs; stop
-#  12 = Data storage is inaccessible; stop
-#   2 = Invalid invocation or configuration; stop
+# This script does not generate or modify files.
+# It is called by the master pipeline or can be run independently.
+#
+# Exit codes:
+#   0 = Outputs are reusable
+#  10 = Outputs do not exist; generate them
+#  11 = Existing outputs are incomplete
+#  12 = Required diffusion data are inaccessible
 #
 # Usage:
-# bash check_existing_atlas_and_roi_masks_in_diffusion_space.sh SUBJECT_ID VISIT_ID [CONFIG_PATH]
+# bash check_existing_atlas_and_roi_masks_in_diffusion_space.sh \
+#     SUBJECT_ID VISIT_ID CONFIG_PATH
+
 
 
 
 
 # ------------------------------
-# 1. Read subject, visit, and configuration arguments
+# 1. Load configuration
 # ------------------------------
-if [[ $# -lt 2 || $# -gt 3 ]]; then
-    echo "ERROR: Usage: $0 SUBJECT_ID VISIT_ID [CONFIG_PATH]" >&2
-    exit 2
-fi
-
-SUBJECT_ID="$1"
-VISIT_ID="$2"
+SUBJECT_ID="${1:?Subject ID required}"
+VISIT_ID="${2:?Visit ID required}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPTS_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPTS_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
 CONFIG_PATH="${3:-$SCRIPTS_ROOT/config/config_common.sh}"
 
 if [[ ! -r "$CONFIG_PATH" ]]; then
-    echo "ERROR: Configuration not readable: $CONFIG_PATH" >&2
+    echo "ERROR: Configuration file not readable: $CONFIG_PATH" >&2
     exit 2
 fi
 
@@ -48,35 +46,45 @@ source "$CONFIG_PATH"
 
 
 
-# ------------------------------
-# 2. Validate configuration entries needed by the checker
-# ------------------------------
-for name in DATA_ROOT SUBJECT_DIR OUTPUT_ROOT \
-    ATLAS_PREPARED_IMAGE ATLAS_PREPARED_ROI_DIR ATLAS_EXPECTED_ROI_COUNT; do
 
-    if [[ -z "${!name:-}" ]]; then
-        echo "ERROR: Missing configuration variable: $name" >&2
-        exit 2
-    fi
-done
+# ------------------------------
+# 2. Identify the selected atlas outputs
+# ------------------------------
+# Derive the paths from the selected atlas and existing parent directories.
 
-if [[ ! "$ATLAS_EXPECTED_ROI_COUNT" =~ ^[1-9][0-9]*$ ]]; then
-    echo "ERROR: ATLAS_EXPECTED_ROI_COUNT must be a positive integer." >&2
+if [[ -z "${ATLAS_NAME:-}" ]]; then
+    echo "ERROR: ATLAS_NAME is not defined in the configuration." >&2
     exit 2
+fi
+
+ATLAS_DWI="$ATLAS_OUTPUT_DIR/$ATLAS_NAME/${ATLAS_NAME}_in_DWI.nii.gz"
+ROI_DIR="$ROI_OUTPUT_DIR/$ATLAS_NAME"
+
+
+
+
+
+# ------------------------------
+# 3. Check that the diffusion data are accessible
+# ------------------------------
+# Prevent a disconnected network drive from being interpreted as
+# a new participant with no previously generated outputs.
+
+if [[ ! -s "$BEDPOSTX_MASK" ]]; then
+    echo "ERROR: Diffusion reference unavailable: $BEDPOSTX_MASK" >&2
+    exit 12
 fi
 
 
 
 
+
 # ------------------------------
-# 3. Check the resampled atlas, ROI manifest, and anatomical masks
+# 4. Check previously generated atlas and ROI files
 # ------------------------------
-# All CSV parsing and output checks are delegated to a separate Python file.
-# Its exit status is returned unchanged to the master pipeline.
+# Delegate the file and ROI manifest checks to Python.
+# Return the Python exit status to the master pipeline.
+
 python3 -u "$SCRIPT_DIR/validate_atlas_and_roi_masks_in_diffusion_space.py" \
-    "$DATA_ROOT" \
-    "$SUBJECT_DIR" \
-    "$OUTPUT_ROOT" \
-    "$ATLAS_PREPARED_IMAGE" \
-    "$ATLAS_PREPARED_ROI_DIR" \
-    "$ATLAS_EXPECTED_ROI_COUNT"
+    "$ATLAS_DWI" \
+    "$ROI_DIR"

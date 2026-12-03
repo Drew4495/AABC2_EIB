@@ -27,6 +27,7 @@ REUSE_EXISTING_ATLAS_PREP_WHEN_POSSIBLE=true # Atlas prep = resampling anatomica
 CHECK_INPUTS_SCRIPT="check_inputs/check_inputs.sh"
 DIFFUSION_MODELING_SCRIPT="diffusion_modeling/run_dtifit.sh"
 PREPARE_ATLAS_SCRIPT="prep_atlas/resample_DK_aseg_to_subj_DWI.sh"
+CHECK_ATLAS_OUTPUTS_SCRIPT="pipelines/pipeline_AABC2_bedpostx_to_SC/check_existing_atlas_and_roi_masks_in_diffusion_space.sh"
 #"prep_atlas/prepare_hcpmmp.sh"
 PREPARE_TRACTOGRAPHY_MASKS_SCRIPT="tractography/prepare_tractography_masks.py"
 TRACTOGRAPHY_SCRIPT="tractography/run_probtracx_on_bedpostx_parallelmac.sh"
@@ -52,6 +53,7 @@ FMRI_DIR="$SUBJECT_DIR/${SUBJECT_ID}_${VISIT_ID}_MR_RestFmriRecommended"
 
 
 
+
 # --------------------------------------------
 # Anatomical, diffusion, and atlas derived inputs
 # --------------------------------------------
@@ -64,15 +66,16 @@ BEDPOSTX_DIR="$DWI_DIR/T1w/Diffusion.bedpostX"
 BEDPOSTX_MASK="$BEDPOSTX_DIR/nodif_brain_mask.nii.gz"
 BEDPOSTX_SAMPLES="$BEDPOSTX_DIR/merged"
 
+# Atlas Choice
+ATLAS_NAME="DK_ASEG"
+
 # Atlases
-# Desikan-Killiany + subcortical segmentation
-ATLAS_DK_ASEG="${STRUCT_DIR}/T1w/aparc+aseg.nii.gz"
-# Destrieux (a2009s + subcortical segmentation)
-ATLAS_DESTRIEUX_ASEG="${STRUCT_DIR}/T1w/aparc.a2009s+aseg.nii.gz"
-# FreeSurfer white matter segmentation
-ATLAS_WMPARC="${STRUCT_DIR}/T1w/wmparc.nii.gz"
-# HCP MMP cortical parcellation
-# ATLAS_HCP_MMP_CORTICAL_ATLAS_SOURCE=
+#TODO: Need to simplify this to a single atlas choice and remove the others.
+ATLAS_DK_ASEG="${STRUCT_DIR}/T1w/aparc+aseg.nii.gz" # Desikan-Killiany + subcortical segmentation
+ATLAS_DESTRIEUX_ASEG="${STRUCT_DIR}/T1w/aparc.a2009s+aseg.nii.gz" # Destrieux (a2009s + subcortical segmentation)
+ATLAS_WMPARC="${STRUCT_DIR}/T1w/wmparc.nii.gz" # FreeSurfer white matter segmentation
+# ATLAS_HCP_MMP_CORTICAL_ATLAS_SOURCE= # HCP MMP cortical parcellation
+
 
 
 

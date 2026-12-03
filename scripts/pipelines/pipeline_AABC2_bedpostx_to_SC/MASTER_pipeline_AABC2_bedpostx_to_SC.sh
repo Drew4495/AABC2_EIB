@@ -41,10 +41,10 @@ CONFIG_PATH="$(cd "$(dirname "$CONFIG_PATH")" && pwd)/$(basename "$CONFIG_PATH")
 # Export variables for use in sourced scripts
 export SUBJECT_ID VISIT_ID CONFIG_PATH
 
-# Identify project directories
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Identify project and scripts directories based on the master's location.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPTS_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPTS_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPTS_ROOT/.." && pwd)"
 export PROJECT_ROOT SCRIPTS_ROOT
 
 
@@ -110,9 +110,9 @@ fi
 RUN_ATLAS_PREP=true
 
 # Check whether completed atlas outputs can be reused.
-if [[ "$REUSE_EXISTING_ATLAS_PREP" == "true" ]]; then
+if [[ "$REUSE_EXISTING_ATLAS_PREP_WHEN_POSSIBLE" == "true" ]]; then
 
-    if bash "$SCRIPTS_ROOT/prep_atlas/check_existing_DK_aseg_outputs.sh" \
+    if bash "$SCRIPTS_ROOT/$CHECK_ATLAS_OUTPUTS_SCRIPT" \
         "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"; then
 
         echo "SKIP: Reusing existing anatomical atlas and ROI masks."

@@ -390,7 +390,6 @@ run_one_seed() {
 PROGRESS_LOG="$TRACT_OUTPUT_DIR/progress.log"
 
 RUN_START_EPOCH="$(date +%s)"
-LAST_HEARTBEAT_EPOCH="$RUN_START_EPOCH"
 
 ACTIVE_PIDS=()
 ACTIVE_LABELS=()
@@ -441,23 +440,6 @@ collect_finished_jobs() {
     ACTIVE_STARTS=("${keep_starts[@]}")
 }
 
-# Report which ROIs are running approximately once per minute.
-log_heartbeat() {
-    local now j details=""
-    now="$(date +%s)"
-
-    if ((now - LAST_HEARTBEAT_EPOCH < 60)); then
-        return 0
-    fi
-
-    for ((j=0; j<${#ACTIVE_LABELS[@]}; j++)); do
-        details+="${ACTIVE_LABELS[j]}:$((now - ACTIVE_STARTS[j]))s "
-    done
-
-    log_progress "RUNNING [$details] | $COMPLETED completed, $SKIPPED skipped | session $((now - RUN_START_EPOCH))s"
-
-    LAST_HEARTBEAT_EPOCH="$now"
-}
 
 # Validate the number of concurrent workers.
 if [[ ! "$MAX_PARALLEL_ROIS" =~ ^[1-9][0-9]*$ ]]; then
@@ -477,11 +459,21 @@ for ((i=0; i<${#ROI_LABELS[@]}; i++)); do
     SEED_LABEL="${ROI_LABELS[i]}"
     SEED_OUTPUT_DIR="$TRACT_OUTPUT_DIR/ROI_${SEED_LABEL}"
 
-    # Skip already completed seeds; stop on incomplete outputs.
+    # Reuse completed ROIs, rerun interrupted ROIs, and process new ROIs.
     if [[ -e "$SEED_OUTPUT_DIR" ]]; then
 
-        EXISTING_TARGET_COUNT="$(find "$SEED_OUTPUT_DIR" -maxdepth 1 -type f -name 'seeds_to_*.nii.gz' | wc -l | tr -d '[:space:]')"
+        # Confirm the existing output is a directory.
+        if [[ ! -d "$SEED_OUTPUT_DIR" ]]; then
+            log_progress "ERROR: Invalid ROI output path: $SEED_OUTPUT_DIR"
+            FAILED=1
+            break
+        fi
 
+        # Count the existing seed-to-target output images.
+        EXISTING_TARGET_COUNT="$(find "$SEED_OUTPUT_DIR" -maxdepth 1 \
+            -type f -name 'seeds_to_*.nii.gz' | wc -l | tr -d '[:space:]')"
+
+        # Skip ROIs that were previously completed successfully.
         if [[ -f "$SEED_OUTPUT_DIR/COMPLETE" &&
               -s "$SEED_OUTPUT_DIR/fdt_paths.nii.gz" &&
               "$EXISTING_TARGET_COUNT" -eq "${#TARGET_MASKS[@]}" ]]; then
@@ -491,9 +483,23 @@ for ((i=0; i<${#ROI_LABELS[@]}; i++)); do
             continue
         fi
 
-        log_progress "ERROR: Incomplete output directory: $SEED_OUTPUT_DIR"
-        FAILED=1
-        break
+        # Stop if an ROI marked COMPLETE has missing outputs.
+        if [[ -f "$SEED_OUTPUT_DIR/COMPLETE" ]]; then
+            log_progress "ERROR: Completed ROI $SEED_LABEL has missing outputs."
+            FAILED=1
+            break
+        fi
+
+        # An ROI without COMPLETE was interrupted or failed.
+        # Remove its partial results so ProbtrackX can rerun it cleanly.
+        log_progress "RETRY ROI $SEED_LABEL (removing incomplete outputs)"
+
+        if ! rm -rf -- "$SEED_OUTPUT_DIR"; then
+            log_progress "ERROR: Could not remove incomplete ROI $SEED_LABEL."
+            FAILED=1
+            break
+        fi
+
     fi
 
     # Wait for a free worker slot before launching the next ROI.
@@ -501,7 +507,6 @@ for ((i=0; i<${#ROI_LABELS[@]}; i++)); do
     while ((${#ACTIVE_PIDS[@]} >= MAX_PARALLEL_ROIS)); do
 
         collect_finished_jobs
-        log_heartbeat
 
         if ((FAILED != 0)); then
             break
@@ -532,7 +537,6 @@ done
 while ((${#ACTIVE_PIDS[@]} > 0)); do
 
     collect_finished_jobs
-    log_heartbeat
 
     if ((${#ACTIVE_PIDS[@]} > 0)); then
         sleep 1
