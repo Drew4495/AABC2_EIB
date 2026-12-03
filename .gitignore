@@ -1,0 +1,48 @@
+
+# macOS
+.DS_Store
+
+# PyCharm
+.idea/
+
+# Python cache and temporary files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Local Python environments
+.venv/
+venv/
+
+# Credentials and environment secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Logs and temporary outputs
+*.log
+*.tmp
+
+# Neuroimaging image data and tractograms
+*.nii
+*.nii.gz
+*.mgz
+*.mgh
+*.trk
+*.tck
+
+# Large numerical or model outputs
+*.npy
+*.npz
+*.h5
+*.hdf5
+*.pkl
+*.joblib
+
+# Generated dataset directories at the project root
+/data/
+/sourcedata/
+/derivatives/
+/outputs/
