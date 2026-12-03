@@ -22,6 +22,7 @@ venv/
 *.key
 
 # Logs and temporary outputs
+/logs/
 *.log
 *.tmp
 

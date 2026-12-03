@@ -1,3 +1,20 @@
+# ------------------------------------------------------------
+# Pipeline stage execution modes
+# ------------------------------------------------------------
+# SKIP  = Do not execute the stage
+# AUTO  = Reuse valid outputs when supported; otherwise execute
+# FORCE = Request regeneration regardless of existing outputs
+
+DIFFUSION_MODELING_MODE="SKIP"
+ATLAS_PREP_MODE="AUTO"
+FA_THRESHOLD_MODE="AUTO"
+FA_SENSITIVITY_MODE="SKIP"
+TRACT_MASKS_MODE="AUTO"
+TRACTOGRAPHY_MODE="AUTO"
+
+
+
+
 # --------------------------------------------
 # Optional Booleans
 # --------------------------------------------
@@ -24,7 +41,7 @@ REUSE_EXISTING_ATLAS_PREP_WHEN_POSSIBLE=true # Atlas prep = resampling anatomica
 # --------------------------------------------
 # Pipeline script selection
 # --------------------------------------------
-CHECK_INPUTS_SCRIPT="check_inputs/check_inputs.sh"
+CHECK_INPUTS_SCRIPT="pipelines/pipeline_AABC2_bedpostx_to_SC/check_inputs.sh"
 DIFFUSION_MODELING_SCRIPT="diffusion_modeling/run_dtifit.sh"
 PREPARE_ATLAS_SCRIPT="prep_atlas/resample_DK_aseg_to_subj_DWI.sh"
 CHECK_ATLAS_OUTPUTS_SCRIPT="pipelines/pipeline_AABC2_bedpostx_to_SC/check_existing_atlas_and_roi_masks_in_diffusion_space.sh"

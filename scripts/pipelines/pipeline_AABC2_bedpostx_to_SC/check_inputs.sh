@@ -8,24 +8,68 @@ set -euo pipefail
 # Purpose:
 # Verify required software, input files, and BedpostX
 # outputs before beginning neuroimaging processing.
-#
-# Requirements:
-# PROJECT_ROOT, SUBJECT_ID, VISIT_ID, and CONFIG_PATH
-# must be provided by the master pipeline script.
 # ==============================
 
 
-# ------------------------------
-# Check required environment variables
-# ------------------------------
-: "${PROJECT_ROOT:?PROJECT_ROOT is required}"
-: "${SUBJECT_ID:?SUBJECT_ID is required}"
-: "${VISIT_ID:?VISIT_ID is required}"
-: "${CONFIG_PATH:?CONFIG_PATH is required}"
 
 
 # ------------------------------------------------------------
-# Load shared configuration for pipeline
+# Identify script directories and execution parameters
+# ------------------------------------------------------------
+# Accept positional arguments for standalone execution.
+# Otherwise, use the environment variables provided by the master.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPTS_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PROJECT_ROOT="${PROJECT_ROOT:-$(cd "$SCRIPTS_ROOT/.." && pwd)}"
+
+SUBJECT_ID="${1:-${SUBJECT_ID:-}}"
+VISIT_ID="${2:-${VISIT_ID:-}}"
+CONFIG_PATH="${3:-${CONFIG_PATH:-$SCRIPTS_ROOT/config/config_common.sh}}"
+
+: "${SUBJECT_ID:?Subject ID required}"
+: "${VISIT_ID:?Visit ID required}"
+: "${CONFIG_PATH:?Configuration path required}"
+
+if [[ ! -r "$CONFIG_PATH" ]]; then
+    echo "ERROR: Configuration file not readable: $CONFIG_PATH" >&2
+    exit 1
+fi
+
+
+
+
+# ------------------------------------------------------------
+# Initialize logging for this script
+# ------------------------------------------------------------
+# When called by the master, reuse its logging directory.
+# When run independently, create a new standalone execution directory.
+
+if [[ -z "${RUN_LOG_DIR:-}" ]]; then
+
+    RUN_TIMESTAMP="$(date '+%Y-%m-%d_%H%M%S')"
+    RUN_LOG_DIR="$PROJECT_ROOT/logs/$SUBJECT_ID/$VISIT_ID/${RUN_TIMESTAMP}_check_inputs"
+
+    mkdir -p "$RUN_LOG_DIR"
+    export RUN_LOG_DIR
+
+    # Standalone execution: save terminal output to check_inputs.log.
+    exec > >(tee -a "$RUN_LOG_DIR/check_inputs.log") 2>&1
+
+else
+
+    # Pipeline execution: the master already captures terminal output.
+    mkdir -p "$RUN_LOG_DIR"
+
+fi
+
+INPUT_LOG="$RUN_LOG_DIR/check_inputs.log"
+
+
+
+
+# ------------------------------------------------------------
+# Load shared configuration
 # ------------------------------------------------------------
 source "$CONFIG_PATH"
 
@@ -34,6 +78,9 @@ echo "Checking AABC2 inputs"
 echo "Subject: $SUBJECT_ID"
 echo "Visit:   $VISIT_ID"
 echo "============================================"
+
+
+
 
 
 # ------------------------------------------------------------
@@ -80,6 +127,8 @@ fi
 echo "PASS: Required Python packages are available."
 
 
+
+
 # ------------------------------------------------------------
 # Check required input directories
 # ------------------------------------------------------------
@@ -96,6 +145,8 @@ do
 done
 
 echo "PASS: Required input directories exist."
+
+
 
 
 # ------------------------------------------------------------
@@ -124,6 +175,8 @@ for file in "${REQUIRED_FILES[@]}"; do
 done
 
 echo "PASS: Required anatomical and diffusion files exist and are readable."
+
+
 
 
 # ------------------------------------------------------------
@@ -155,20 +208,35 @@ done
 echo "PASS: All expected BedpostX posterior samples exist and are readable."
 
 
-# ------------------------------------------------------------
-# Display important imaging file geometry
-# ------------------------------------------------------------
-echo ""
-echo "Diffusion image dimensions:"
-fslinfo "$DWI_DATA" | grep -E 'dim[1-4]|pixdim[1-4]'
 
-echo ""
-echo "BedpostX brain mask dimensions:"
-fslinfo "$BEDPOSTX_MASK" | grep -E 'dim[1-4]|pixdim[1-4]'
 
-echo ""
-echo "Anatomical T1 dimensions:"
-fslinfo "$T1_IMAGE" | grep -E 'dim[1-4]|pixdim[1-4]'
+# ------------------------------------------------------------
+# Record detailed imaging geometry
+# ------------------------------------------------------------
+# Save dimensions and voxel sizes to the stage log.
+# Keep the main terminal output concise.
+
+{
+    echo ""
+    echo "===== Imaging geometry ====="
+
+    echo ""
+    echo "Diffusion image dimensions:"
+    fslinfo "$DWI_DATA" | grep -E 'dim[1-4]|pixdim[1-4]'
+
+    echo ""
+    echo "BedpostX brain mask dimensions:"
+    fslinfo "$BEDPOSTX_MASK" | grep -E 'dim[1-4]|pixdim[1-4]'
+
+    echo ""
+    echo "Anatomical T1 dimensions:"
+    fslinfo "$T1_IMAGE" | grep -E 'dim[1-4]|pixdim[1-4]'
+
+} >> "$INPUT_LOG"
+
+echo "PASS: Imaging geometry recorded in check_inputs.log"
+
+
 
 
 # ------------------------------------------------------------
