@@ -14,9 +14,9 @@ CREATE_TRACTOGRAM=false # Optional tractogram generation (.trk file) for each se
 
 # Reusing existing outputs - KEEP TRUE UNLESS YOU WANT TO RE-RUN SPECIFIC STEPS
 # - indicates that the pipeline should skip steps that have already been completed and use existing outputs.
-REUSE_EXISTING_ATLAS_PREP=true # Atlas prep = resampling anatomical atlas into diffusion space.
-#REUSE_EXISTING_DTI_FIT=true # DTI fitting = diffusion tensor modeling.
-#REUSE_EXISTING_TRACTOGRAPHY_MASKS=true # Tractography masks = seed,
+REUSE_EXISTING_ATLAS_PREP_WHEN_POSSIBLE=true # Atlas prep = resampling anatomical atlas into diffusion space.
+#REUSE_EXISTING_DTI_FIT_WHEN_POSSIBLE=true # DTI fitting = diffusion tensor modeling.
+#REUSE_EXISTING_TRACTOGRAPHY_MASKS_WHEN_POSSIBLE=true # Tractography masks = seed,
 
 
 

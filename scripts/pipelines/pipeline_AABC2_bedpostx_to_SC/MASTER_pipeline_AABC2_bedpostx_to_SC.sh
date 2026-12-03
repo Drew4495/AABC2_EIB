@@ -11,7 +11,7 @@
 # Author: Andrew Parker Burns, 10/29/2026
 
 # Usage Description:
-# e.g., bash run_ProbTrac_AABC2_Template_DrewBurns_10082026.sh <Subject_ID> <Visit_ID> <Config_File_Path>
+# e.g., bash MASTER_pipeline_AABC2_bedpostx_to_SC.sh <Subject_ID> <Visit_ID> <Config_File_Path>
 
 
 
@@ -75,10 +75,12 @@ echo "============================================"
 
 
 
+
 # ------------------------------------------------------------
 # Check software environment and input files
 # ------------------------------------------------------------
 bash "$SCRIPTS_ROOT/$CHECK_INPUTS_SCRIPT"
+
 
 
 
@@ -100,23 +102,52 @@ fi
 
 
 
+
 # ------------------------------------------------------------
 # Atlas preparation
 # ------------------------------------------------------------
-echo "===== Running anatomical atlas preparation ====="
+# Set flag to determine whether to run atlas preparation
+RUN_ATLAS_PREP=true
 
-bash "$SCRIPTS_ROOT/$PREPARE_ATLAS_SCRIPT" \
-    "$SUBJECT_ID" \
-    "$VISIT_ID" \
-    "$CONFIG_PATH"
+# Check whether completed atlas outputs can be reused.
+if [[ "$REUSE_EXISTING_ATLAS_PREP" == "true" ]]; then
 
-echo "PASS: Anatomical atlas preparation completed."
+    if bash "$SCRIPTS_ROOT/prep_atlas/check_existing_DK_aseg_outputs.sh" \
+        "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"; then
+
+        echo "SKIP: Reusing existing anatomical atlas and ROI masks."
+        RUN_ATLAS_PREP=false
+
+    else
+        CHECK_STATUS=$?
+
+        case "$CHECK_STATUS" in
+            10) echo "INFO: Atlas outputs not found; generating." ;;
+            *)  echo "ERROR: Atlas outputs could not be safely reused." >&2
+                exit 1 ;;
+        esac
+    fi
+fi
+
+
+# Generate the atlas if reuse is disabled or outputs do not yet exist.
+if [[ "$RUN_ATLAS_PREP" == "true" ]]; then
+
+    echo "===== Running anatomical atlas preparation ====="
+
+    bash "$SCRIPTS_ROOT/$PREPARE_ATLAS_SCRIPT" \
+        "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
+
+    echo "PASS: Anatomical atlas preparation completed."
+fi
+
 
 
 
 # --------------------------------------------
 # Optional FA Thresholding and Sensitivity Analysis
 # --------------------------------------------
+# Create FA threshold mask
 if [[ "$CREATE_FA_THRESHOLD_MASK" == "true" ]]; then
 
     echo ""
@@ -134,6 +165,7 @@ else
     echo "Skipping optional FA thresholding."
 
 fi
+
 
 # FA Sensitivity Analysis
 if [[ "$RUN_FA_SENSITIVITY_ANALYSIS" == "true" ]]; then
@@ -166,6 +198,7 @@ else
     echo "SKIP: FA sensitivity analysis disabled."
 
 fi
+
 
 # Optional FA-restricted tractography mask preparation
 if [[ "$CREATE_TRACTOGRAPHY_MASKS" == "true" ]]; then
@@ -230,6 +263,7 @@ fi
 
 
 
+
 # ------------------------------------------------------------
 # Run tractography (optional)
 # ------------------------------------------------------------
@@ -260,6 +294,7 @@ fi
 # ------------------------------------------------------------
 # bash "$SCRIPTS_ROOT/$EXTRACT_EDGES_SCRIPT"
 # bash "$SCRIPTS_ROOT/$BUILD_MATRIX_SCRIPT"
+
 
 
 
