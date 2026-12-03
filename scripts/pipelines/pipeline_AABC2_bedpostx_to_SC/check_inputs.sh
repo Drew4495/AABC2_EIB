@@ -49,21 +49,17 @@ if [[ -z "${RUN_LOG_DIR:-}" ]]; then
 
     RUN_TIMESTAMP="$(date '+%Y-%m-%d_%H%M%S')"
     RUN_LOG_DIR="$PROJECT_ROOT/logs/$SUBJECT_ID/$VISIT_ID/${RUN_TIMESTAMP}_check_inputs"
-
-    mkdir -p "$RUN_LOG_DIR"
     export RUN_LOG_DIR
-
-    # Standalone execution: save terminal output to check_inputs.log.
-    exec > >(tee -a "$RUN_LOG_DIR/check_inputs.log") 2>&1
-
-else
-
-    # Pipeline execution: the master already captures terminal output.
-    mkdir -p "$RUN_LOG_DIR"
 
 fi
 
+# Save all input-validation output to its own stage log.
+# During pipeline execution, output also passes through the master's
+# logging system and is displayed in the terminal.
+mkdir -p "$RUN_LOG_DIR"
 INPUT_LOG="$RUN_LOG_DIR/check_inputs.log"
+
+exec > >(tee -a "$INPUT_LOG") 2>&1
 
 
 
@@ -98,7 +94,7 @@ REQUIRED_COMMANDS=(
 )
 
 # Add commands required for optional diffusion modeling
-if [[ "$RUN_DIFFUSION_MODELING" == "true" ]]; then
+if [[ "$DIFFUSION_MODELING_MODE" != "SKIP" ]]; then
     REQUIRED_COMMANDS+=(
         dtifit
         select_dwi_vols
@@ -160,7 +156,7 @@ REQUIRED_FILES=(
 )
 
 # Add diffusion gradient files if diffusion modeling is enabled
-if [[ "$RUN_DIFFUSION_MODELING" == "true" ]]; then
+if [[ "$DIFFUSION_MODELING_MODE" != "SKIP" ]]; then
     REQUIRED_FILES+=(
         "$DWI_DIR/T1w/Diffusion/bvals"
         "$DWI_DIR/T1w/Diffusion/bvecs"

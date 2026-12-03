@@ -148,11 +148,15 @@ echo "============================================"
 # ------------------------------------------------------------
 # Check software environment and input files
 # ------------------------------------------------------------
+# Always validate the pipeline environment and required inputs before processing.
 CURRENT_STAGE="Input validation"
 echo "===== Input validation ====="
 echo "Action: RUN | Reason: Required preflight checks"
 
-bash "$SCRIPTS_ROOT/$CHECK_INPUTS_SCRIPT"
+bash "$SCRIPTS_ROOT/$CHECK_INPUTS_SCRIPT" \
+    "$SUBJECT_ID" \
+    "$VISIT_ID" \
+    "$CONFIG_PATH"
 
 echo "Status: PASS"
 
@@ -278,11 +282,14 @@ else
 
         echo "Action: RUN | Reason: $FA_THRESHOLD_MODE requires mask generation"
 
+        # Execute FA thresholding and save its detailed output in a separate stage log.
+        # Output is also forwarded to the terminal and the master pipeline log.
         PIPELINE_STAGE_MODE="$FA_THRESHOLD_MODE" \
             python3 -u "$SCRIPTS_ROOT/$FA_THRESHOLD_SCRIPT" \
-                "$DTI_PREFIX" \
-                --threshold "$FA_THRESHOLD" \
-                --output-dir "$FA_THRESHOLD_OUTPUT_DIR"
+           "$DTI_PREFIX" \
+           --threshold "$FA_THRESHOLD" \
+            --output-dir "$FA_THRESHOLD_OUTPUT_DIR" \
+            2>&1 | tee -a "$RUN_LOG_DIR/fa_thresholding.log"
 
         echo "Status: PASS (script completed)"
 

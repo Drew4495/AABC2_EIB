@@ -11,6 +11,8 @@ set -euo pipefail
 # FA, MD, eigenvalue, and eigenvector maps.
 
 
+
+
 # ------------------------------
 # Set variables, directories, and load configuration
 # ------------------------------
@@ -27,6 +29,14 @@ SCRIPTS_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_PATH="${3:-$SCRIPTS_ROOT/config/config_common.sh}"
 source "$CONFIG_PATH"
 
+# Use the mode passed by the master, or the configured mode when run independently.
+STAGE_MODE="${PIPELINE_STAGE_MODE:-${DIFFUSION_MODELING_MODE:-AUTO}}"
+
+case "$STAGE_MODE" in
+    SKIP|AUTO|FORCE) ;;
+    *) echo "ERROR: Invalid diffusion modeling mode: $STAGE_MODE" >&2; exit 1 ;;
+esac
+
 # Specify FSL output format
 export FSLOUTPUTTYPE=NIFTI_GZ
 
@@ -42,7 +52,42 @@ DTI_OUTPUT_DIR="$SUBJECT_OUTPUT_DIR/diffusion_modeling"
 DTI_DATA_PREFIX="$DTI_OUTPUT_DIR/dwi_b${DTI_SHELL}"
 DTI_OUTPUT_PREFIX="$DTI_OUTPUT_DIR/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}"
 
-mkdir -p "$DTI_OUTPUT_DIR"
+
+
+
+# ------------------------------
+# Initialize stage logging
+# ------------------------------
+# When called by the master, write a separate stage log and forward output
+# to the terminal and pipeline log through the master's existing tee command.
+if [[ -n "${RUN_LOG_DIR:-}" ]]; then
+    mkdir -p "$RUN_LOG_DIR"
+    exec > >(tee -a "$RUN_LOG_DIR/diffusion_modeling.log") 2>&1
+fi
+
+echo "===== Diffusion modeling ====="
+echo "Subject: $SUBJECT_ID"
+echo "Visit: $VISIT_ID"
+echo "Execution mode: $STAGE_MODE"
+echo "Selected shell: b = $DTI_SHELL"
+echo "Tensor fitting method: $DTI_FIT_METHOD"
+echo "Output directory: $DTI_OUTPUT_DIR"
+
+
+
+
+# ------------------------------
+# Check stage execution mode
+# ------------------------------
+# The master decides whether to invoke this stage. If invoked in AUTO mode,
+# the child checks whether its expected outputs are already available.
+if [[ "$STAGE_MODE" == "SKIP" ]]; then
+    echo "Action: SKIP | Reason: Diffusion modeling disabled."
+    echo "Status: SKIP"
+    exit 0
+fi
+
+
 
 
 # ------------------------------
@@ -69,15 +114,52 @@ for cmd in select_dwi_vols dtifit fslval fslstats; do
 done
 
 echo "===== DTIFIT input verification ====="
-echo "Subject: $SUBJECT_ID"
-echo "Visit: $VISIT_ID"
 echo "Diffusion data: $DWI_DATA"
 echo "Brain mask: $BEDPOSTX_MASK"
-echo "Selected shell: b = $DTI_SHELL"
-echo "Output directory: $DTI_OUTPUT_DIR"
-echo "Tensor fitting method: $DTI_FIT_METHOD"
-
 echo "PASS: Required inputs and commands found."
+
+
+
+
+# ------------------------------
+# Check whether diffusion modeling outputs can be reused
+# ------------------------------
+# AUTO reuses results only if selected diffusion data, all DTIFIT maps,
+# and tensor QC outputs are present. FORCE bypasses this check.
+if [[ "$STAGE_MODE" == "AUTO" ]]; then
+
+    EXPECTED_OUTPUTS=(
+        "$DTI_DATA_PREFIX.nii.gz"
+        "$DTI_DATA_PREFIX.bval"
+        "$DTI_DATA_PREFIX.bvec"
+        "${DTI_OUTPUT_PREFIX}_valid_tensor_mask.nii.gz"
+        "${DTI_OUTPUT_PREFIX}_tensor_QC.csv"
+    )
+
+    for metric in FA MD L1 L2 L3 V1 V2 V3 MO S0; do
+        EXPECTED_OUTPUTS+=("${DTI_OUTPUT_PREFIX}_${metric}.nii.gz")
+    done
+
+    OUTPUTS_COMPLETE=true
+    for file in "${EXPECTED_OUTPUTS[@]}"; do
+        if [[ ! -s "$file" ]]; then
+            OUTPUTS_COMPLETE=false
+            break
+        fi
+    done
+
+    if [[ "$OUTPUTS_COMPLETE" == "true" ]]; then
+        echo "Action: REUSE | Reason: All expected DTIFIT and QC outputs exist."
+        echo "Status: REUSE"
+        exit 0
+    fi
+
+fi
+
+echo "Action: RUN | Reason: $STAGE_MODE requires diffusion tensor fitting."
+mkdir -p "$DTI_OUTPUT_DIR"
+
+
 
 
 # ------------------------------
@@ -93,6 +175,8 @@ select_dwi_vols \
     0 \
     -b "$DTI_SHELL" \
     -obv "$DWI_BVECS"
+
+
 
 
 # ------------------------------
@@ -135,6 +219,8 @@ fi
 echo "PASS: Diffusion volume and gradient counts match."
 
 
+
+
 # ------------------------------
 # Run diffusion tensor fitting
 # ------------------------------
@@ -175,6 +261,8 @@ dtifit "${DTIFIT_ARGS[@]}"
 echo "PASS: DTIFIT completed."
 
 
+
+
 # ------------------------------
 # Verify diffusion tensor outputs
 # ------------------------------
@@ -188,6 +276,8 @@ for metric in FA MD L1 L2 L3 V1 V2 V3 MO S0; do
     fi
 
 done
+
+
 
 
 # ------------------------------
@@ -205,15 +295,6 @@ fslstats "${DTI_OUTPUT_PREFIX}_FA.nii.gz" \
     -k "$BEDPOSTX_MASK" -m
 
 
-# ------------------------------
-# Completion
-# ------------------------------
-echo ""
-echo "PASS: All expected DTIFIT outputs generated."
-echo "FA map: ${DTI_OUTPUT_PREFIX}_FA.nii.gz"
-echo "MD map: ${DTI_OUTPUT_PREFIX}_MD.nii.gz"
-echo "Output directory: $DTI_OUTPUT_DIR"
-
 
 
 # ------------------------------
@@ -228,3 +309,17 @@ python3 -u "$SCRIPT_DIR/check_diffusion_tensor_fit.py" \
 
 echo "PASS: Diffusion tensor QC completed."
 
+
+
+
+# ------------------------------
+# Completion
+# ------------------------------
+echo ""
+echo "PASS: All expected DTIFIT and QC outputs generated."
+echo "FA map: ${DTI_OUTPUT_PREFIX}_FA.nii.gz"
+echo "MD map: ${DTI_OUTPUT_PREFIX}_MD.nii.gz"
+echo "Tensor-validity mask: ${DTI_OUTPUT_PREFIX}_valid_tensor_mask.nii.gz"
+echo "QC report: ${DTI_OUTPUT_PREFIX}_tensor_QC.csv"
+echo "Output directory: $DTI_OUTPUT_DIR"
+echo "Status: PASS"
