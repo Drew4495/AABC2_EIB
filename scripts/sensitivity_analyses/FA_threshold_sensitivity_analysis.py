@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import json
 
 DEFAULT_THRESHOLDS = [0.00, 0.10, 0.15, 0.18, 0.20, 0.25, 0.30]
 
@@ -280,17 +281,57 @@ def save_plot(summary, output_path, focus):
 # ------------------------------
 def main():
     args = parse_args()
+
     if args.plot:
         # Check optional dependency before analysis or output writing.
         import matplotlib
+
     labels, left, cortical = load_labels(args.config_dir)
     atlas, fa, valid = load_inputs(args.dti_prefix, args.atlas)
-    rows = calculate_retention(atlas, fa, valid, labels, left, cortical, args.thresholds)
+
+    rows = calculate_retention(
+        atlas, fa, valid, labels, left, cortical, args.thresholds
+    )
+
     summary = summarize(rows, args.thresholds)
+
     print_report(rows, summary, args.thresholds, args.focus)
+
+
+    # Generate sensitivity analysis reports
+    # ------------------------------
+    # Remove the previous completion record before replacing reports.
+    # If processing fails, incomplete results cannot be reused.
+    stem = f"{args.dti_prefix.name}_FA_threshold"
+    parameters_path = args.output_dir / f"{stem}_parameters.json"
+
+    parameters_path.unlink(missing_ok=True)
+
     stem = save_reports(rows, summary, args)
+
     if args.plot:
-        save_plot(summary, args.output_dir / f"{stem}_retention.png", args.focus)
+        save_plot(
+            summary,
+            args.output_dir / f"{stem}_retention.png",
+            args.focus
+        )
+
+
+    # Record parameters for future output reuse
+    # ------------------------------
+    # Write this record only after all requested reports are generated.
+    parameters = {
+        "dti_prefix": str(args.dti_prefix.resolve()),
+        "atlas": str(args.atlas.resolve()),
+        "thresholds": args.thresholds,
+        "focus": args.focus,
+        "plot": args.plot,
+    }
+
+    with parameters_path.open("w", encoding="utf-8") as file:
+        json.dump(parameters, file, indent=2)
+
+    print("Parameter record:", parameters_path)
     print("\nPASS: FA threshold sensitivity analysis completed.")
 
 

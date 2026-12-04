@@ -42,13 +42,26 @@ REUSE_EXISTING_ATLAS_PREP_WHEN_POSSIBLE=true # Atlas prep = resampling anatomica
 # Pipeline script selection
 # --------------------------------------------
 CHECK_INPUTS_SCRIPT="pipelines/pipeline_AABC2_bedpostx_to_SC/check_inputs.sh"
+
 DIFFUSION_MODELING_SCRIPT="diffusion_modeling/run_dtifit.sh"
+CHECK_DTI_OUTPUTS_SCRIPT="diffusion_modeling/check_existing_dtifit_outputs.sh"
+
 PREPARE_ATLAS_SCRIPT="prep_atlas/resample_DK_aseg_to_subj_DWI.sh"
 CHECK_ATLAS_OUTPUTS_SCRIPT="pipelines/pipeline_AABC2_bedpostx_to_SC/check_existing_atlas_and_roi_masks_in_diffusion_space.sh"
-#"prep_atlas/prepare_hcpmmp.sh"
+
+FA_THRESHOLD_SCRIPT="FA_thresholding/create_FA_threshold_mask.py"
+
+FA_SENSITIVITY_SCRIPT="sensitivity_analyses/FA_threshold_sensitivity_analysis.py"
+CHECK_FA_SENSITIVITY_OUTPUTS_SCRIPT="sensitivity_analyses/check_existing_FA_sensitivity_outputs.py"
+
 PREPARE_TRACTOGRAPHY_MASKS_SCRIPT="tractography/prepare_tractography_masks.py"
+CHECK_TRACT_MASKS_SCRIPT="tractography/check_existing_tractography_masks.py"
+
+CHECK_TRACTOGRAPHY_OUTPUTS_SCRIPT="tractography/check_existing_probtrackx_outputs.sh"
 TRACTOGRAPHY_SCRIPT="tractography/run_probtracx_on_bedpostx_parallelmac.sh"
+
 EXTRACT_EDGES_SCRIPT="build_connectome/extract_edges.sh"
+
 BUILD_MATRIX_SCRIPT="connectome/build_matrix.sh"
 
 
@@ -108,6 +121,7 @@ ROI_OUTPUT_DIR="$SUBJECT_OUTPUT_DIR/roi_masks"
 TRACTOGRAPHY_OUTPUT_DIR="$SUBJECT_OUTPUT_DIR/tractography"
 SC_OUTPUT_DIR="$SUBJECT_OUTPUT_DIR/structural_connectomes"
 FA_THRESHOLD_OUTPUT_DIR="$SUBJECT_OUTPUT_DIR/FA_thresholding"
+FA_SENSITIVITY_OUTPUT_DIR="$SUBJECT_OUTPUT_DIR/sensitivity_analyses"
 TRACTOGRAPHY_MASK_OUTPUT_DIR="$SUBJECT_OUTPUT_DIR/tractography_masks"
 
 
@@ -126,14 +140,10 @@ DTI_FIT_METHOD="WLS"
 # FA Thresholding and  Sensitivity Analysis
 # --------------------------------------------
 ### FA Thresholding  -----------------------------------------------
-# Script for generating a validity-aware FA threshold mask.
-FA_THRESHOLD_SCRIPT="FA_thresholding/create_FA_threshold_mask.py"
 # Minimum FA for voxel inclusion (0–1, inclusive).
 FA_THRESHOLD=0.18
 
 ### FA sensitivity analysis ----------------------------------------------
-# Script for evaluating ROI voxel retention across FA thresholds.
-FA_SENSITIVITY_SCRIPT="sensitivity_analyses/FA_threshold_sensitivity_analysis.py"
 # FA thresholds to evaluate (0–1, inclusive).
 # Only voxels with valid tensor estimates are considered.
 FA_THRESHOLDS=(0.00 0.10 0.15 0.18 0.20 0.25 0.30)

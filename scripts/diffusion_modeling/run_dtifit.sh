@@ -29,14 +29,6 @@ SCRIPTS_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_PATH="${3:-$SCRIPTS_ROOT/config/config_common.sh}"
 source "$CONFIG_PATH"
 
-# Use the mode passed by the master, or the configured mode when run independently.
-STAGE_MODE="${PIPELINE_STAGE_MODE:-${DIFFUSION_MODELING_MODE:-AUTO}}"
-
-case "$STAGE_MODE" in
-    SKIP|AUTO|FORCE) ;;
-    *) echo "ERROR: Invalid diffusion modeling mode: $STAGE_MODE" >&2; exit 1 ;;
-esac
-
 # Specify FSL output format
 export FSLOUTPUTTYPE=NIFTI_GZ
 
@@ -68,24 +60,9 @@ fi
 echo "===== Diffusion modeling ====="
 echo "Subject: $SUBJECT_ID"
 echo "Visit: $VISIT_ID"
-echo "Execution mode: $STAGE_MODE"
 echo "Selected shell: b = $DTI_SHELL"
 echo "Tensor fitting method: $DTI_FIT_METHOD"
 echo "Output directory: $DTI_OUTPUT_DIR"
-
-
-
-
-# ------------------------------
-# Check stage execution mode
-# ------------------------------
-# The master decides whether to invoke this stage. If invoked in AUTO mode,
-# the child checks whether its expected outputs are already available.
-if [[ "$STAGE_MODE" == "SKIP" ]]; then
-    echo "Action: SKIP | Reason: Diffusion modeling disabled."
-    echo "Status: SKIP"
-    exit 0
-fi
 
 
 
@@ -122,41 +99,10 @@ echo "PASS: Required inputs and commands found."
 
 
 # ------------------------------
-# Check whether diffusion modeling outputs can be reused
+# Prepare diffusion modeling output directory
 # ------------------------------
-# AUTO reuses results only if selected diffusion data, all DTIFIT maps,
-# and tensor QC outputs are present. FORCE bypasses this check.
-if [[ "$STAGE_MODE" == "AUTO" ]]; then
-
-    EXPECTED_OUTPUTS=(
-        "$DTI_DATA_PREFIX.nii.gz"
-        "$DTI_DATA_PREFIX.bval"
-        "$DTI_DATA_PREFIX.bvec"
-        "${DTI_OUTPUT_PREFIX}_valid_tensor_mask.nii.gz"
-        "${DTI_OUTPUT_PREFIX}_tensor_QC.csv"
-    )
-
-    for metric in FA MD L1 L2 L3 V1 V2 V3 MO S0; do
-        EXPECTED_OUTPUTS+=("${DTI_OUTPUT_PREFIX}_${metric}.nii.gz")
-    done
-
-    OUTPUTS_COMPLETE=true
-    for file in "${EXPECTED_OUTPUTS[@]}"; do
-        if [[ ! -s "$file" ]]; then
-            OUTPUTS_COMPLETE=false
-            break
-        fi
-    done
-
-    if [[ "$OUTPUTS_COMPLETE" == "true" ]]; then
-        echo "Action: REUSE | Reason: All expected DTIFIT and QC outputs exist."
-        echo "Status: REUSE"
-        exit 0
-    fi
-
-fi
-
-echo "Action: RUN | Reason: $STAGE_MODE requires diffusion tensor fitting."
+# The master invokes this script only when processing is required.
+# This script always runs DTIFIT and overwrites matching output files.
 mkdir -p "$DTI_OUTPUT_DIR"
 
 

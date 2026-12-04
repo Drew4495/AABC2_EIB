@@ -23,6 +23,7 @@ set -euo pipefail
 
 
 
+
 # ------------------------------
 # Set up run variables
 # ------------------------------
@@ -36,6 +37,7 @@ if [[ ! -f "$CONFIG_PATH" || ! -r "$CONFIG_PATH" ]]; then
     echo "ERROR: Configuration file not found or unreadable: $CONFIG_PATH" >&2
     exit 1
 fi
+
 # Convert configuration path to an absolute path
 CONFIG_PATH="$(cd "$(dirname "$CONFIG_PATH")" && pwd)/$(basename "$CONFIG_PATH")"
 
@@ -72,8 +74,8 @@ mkdir -p "$RUN_LOG_DIR"
 export RUN_LOG_DIR
 
 # Capture pipeline output
-exec > >(tee -a "$RUN_LOG_DIR/pipeline.log") 2>&1 # Display progress in the terminal while also saving it to pipeline.log.
-echo "Pipeline log: $RUN_LOG_DIR/pipeline.log" # Child scripts inherit RUN_LOG_DIR for their detailed stage logs.
+exec > >(tee -a "$RUN_LOG_DIR/pipeline.log") 2>&1
+echo "Pipeline log: $RUN_LOG_DIR/pipeline.log"
 
 # Record the complete configuration in the pipeline log without printing it in the terminal.
 {
@@ -113,9 +115,79 @@ for MODE_NAME in \
 
     case "$MODE_VALUE" in
         SKIP|AUTO|FORCE) ;;
-        *) echo "ERROR: $MODE_NAME must be SKIP, AUTO, or FORCE (got '$MODE_VALUE')." >&2; exit 1 ;;
+        *)
+            echo "ERROR: $MODE_NAME must be SKIP, AUTO, or FORCE (got '$MODE_VALUE')." >&2
+            exit 1
+            ;;
     esac
 done
+
+
+
+
+# ------------------------------------------------------------
+# Decide whether a pipeline stage requires processing
+# ------------------------------------------------------------
+# The master exclusively controls stage execution decisions.
+# Arguments: stage name, configured mode, validator command (with arguments).
+# The validator runs only in AUTO mode; SKIP and FORCE bypass it.
+# Validator exit codes: 0 = reuse; 10 = run; other = error.
+# RUN_STATUS is set to SKIP, REUSE, or RUN; processing remains explicit below.
+decide_run_status() {
+    local stage_name="$1"
+    local mode="$2"
+    local check_status
+    shift 2
+
+    CURRENT_STAGE="$stage_name"
+    RUN_STATUS="SKIP"
+
+    echo "===== $stage_name | Mode: $mode ====="
+
+    case "$mode" in
+        SKIP)
+            echo "Decision: SKIP | Disabled in configuration"
+            ;;
+
+        FORCE)
+            RUN_STATUS="RUN"
+            echo "Decision: RUN | Forced regeneration"
+            ;;
+
+        AUTO)
+            if [[ $# -eq 0 ]]; then
+                echo "ERROR: No output validator supplied for $stage_name." >&2
+                exit 1
+            fi
+
+            if "$@"; then
+                RUN_STATUS="REUSE"
+                echo "Decision: REUSE | Existing outputs passed validation"
+            else
+                check_status=$?
+
+                case "$check_status" in
+                    10)
+                        RUN_STATUS="RUN"
+                        echo "Decision: RUN | No reusable outputs"
+                        ;;
+                    *)
+                        echo "ERROR: $stage_name output validation failed (exit $check_status)." >&2
+                        exit 1
+                        ;;
+                esac
+            fi
+            ;;
+
+        *)
+            echo "ERROR: Invalid mode for $stage_name: $mode" >&2
+            exit 1
+            ;;
+    esac
+}
+
+# A one-file reuse check does not warrant a separate validation script.
+check_nonempty_file() { [[ -s "$1" ]] || return 10; }
 
 
 
@@ -151,14 +223,32 @@ echo "============================================"
 # Always validate the pipeline environment and required inputs before processing.
 CURRENT_STAGE="Input validation"
 echo "===== Input validation ====="
-echo "Action: RUN | Reason: Required preflight checks"
+echo "Decision: RUN | Required preflight checks"
 
 bash "$SCRIPTS_ROOT/$CHECK_INPUTS_SCRIPT" \
     "$SUBJECT_ID" \
     "$VISIT_ID" \
     "$CONFIG_PATH"
 
-echo "Status: PASS"
+echo "Result: PASS | Input validation"
+
+
+
+
+# ------------------------------------------------------------
+# Identify shared outputs used by multiple stages
+# ------------------------------------------------------------
+# Derive paths once so downstream stages use the same DTI, atlas, and FA outputs.
+# Atlas selection is DK + aseg until the atlas-agnostic refactor.
+DTI_PREFIX="$SUBJECT_OUTPUT_DIR/diffusion_modeling/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}"
+ATLAS_DWI="$ATLAS_OUTPUT_DIR/DK_ASEG/DK_ASEG_in_DWI.nii.gz"
+ROI_DIR="$ROI_OUTPUT_DIR/DK_ASEG"
+
+FA_THRESHOLD_TAG="$(python3 -c 'import sys; import numpy as np; print(np.format_float_positional(float(sys.argv[1]), trim="-").replace(".", "p"))' "$FA_THRESHOLD")"
+
+FA_MASK="$FA_THRESHOLD_OUTPUT_DIR/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}_mask.nii.gz"
+
+TRACT_MASK_DIR="$TRACTOGRAPHY_MASK_OUTPUT_DIR/DK_ASEG/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}"
 
 
 
@@ -166,26 +256,17 @@ echo "Status: PASS"
 # ------------------------------------------------------------
 # Run diffusion tensor modeling (optional)
 # ------------------------------------------------------------
-CURRENT_STAGE="Diffusion modeling"
-echo "===== Diffusion modeling | Mode: $DIFFUSION_MODELING_MODE ====="
+# Select b0 and the requested diffusion shell, fit OLS/WLS tensors, and run QC.
+decide_run_status "Diffusion modeling" "$DIFFUSION_MODELING_MODE" \
+    bash "$SCRIPTS_ROOT/$CHECK_DTI_OUTPUTS_SCRIPT" \
+        "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
 
-if [[ "$DIFFUSION_MODELING_MODE" == "SKIP" ]]; then
+if [[ "$RUN_STATUS" == "RUN" ]]; then
 
-    echo "Action: SKIP | Reason: Disabled in configuration"
-    echo "Status: SKIP"
+    bash "$SCRIPTS_ROOT/$DIFFUSION_MODELING_SCRIPT" \
+        "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
 
-else
-
-    # No complete-output validator is connected yet. AUTO runs the child script.
-    echo "Action: RUN | Reason: $DIFFUSION_MODELING_MODE requested (no AUTO output checker yet)"
-
-    PIPELINE_STAGE_MODE="$DIFFUSION_MODELING_MODE" \
-        bash "$SCRIPTS_ROOT/$DIFFUSION_MODELING_SCRIPT" \
-            "$SUBJECT_ID" \
-            "$VISIT_ID" \
-            "$CONFIG_PATH"
-
-    echo "Status: PASS (script completed)"
+    echo "Result: PASS | Diffusion modeling"
 
 fi
 
@@ -195,55 +276,17 @@ fi
 # ------------------------------------------------------------
 # Atlas preparation
 # ------------------------------------------------------------
-CURRENT_STAGE="Atlas preparation"
-echo "===== Atlas preparation | Mode: $ATLAS_PREP_MODE ====="
+# Resample DK + aseg into diffusion space and generate anatomical ROI masks.
+decide_run_status "Atlas preparation" "$ATLAS_PREP_MODE" \
+    bash "$SCRIPTS_ROOT/$CHECK_ATLAS_OUTPUTS_SCRIPT" \
+        "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
 
-if [[ "$ATLAS_PREP_MODE" == "SKIP" ]]; then
+if [[ "$RUN_STATUS" == "RUN" ]]; then
 
-    echo "Action: SKIP | Reason: Disabled in configuration"
-    echo "Status: SKIP"
+    bash "$SCRIPTS_ROOT/$PREPARE_ATLAS_SCRIPT" \
+        "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
 
-else
-
-    # Set flag to determine whether to run atlas preparation.
-    RUN_ATLAS_PREP=true
-
-    # In AUTO mode, check whether completed atlas outputs can be reused.
-    if [[ "$ATLAS_PREP_MODE" == "AUTO" ]]; then
-
-        if bash "$SCRIPTS_ROOT/$CHECK_ATLAS_OUTPUTS_SCRIPT" \
-            "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"; then
-
-            RUN_ATLAS_PREP=false
-            echo "Action: REUSE | Reason: Atlas outputs passed validation"
-            echo "Status: REUSE"
-
-        else
-
-            CHECK_STATUS=$?
-
-            case "$CHECK_STATUS" in
-                10) echo "INFO: Atlas outputs not found; generating." ;;
-                *)  echo "ERROR: Atlas outputs could not be safely reused (checker exit $CHECK_STATUS)." >&2
-                    exit 1 ;;
-            esac
-
-        fi
-
-    fi
-
-    # Generate the atlas when forced or when AUTO finds missing outputs.
-    if [[ "$RUN_ATLAS_PREP" == "true" ]]; then
-
-        echo "Action: RUN | Reason: $ATLAS_PREP_MODE requires atlas generation"
-
-        PIPELINE_STAGE_MODE="$ATLAS_PREP_MODE" \
-            bash "$SCRIPTS_ROOT/$PREPARE_ATLAS_SCRIPT" \
-                "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
-
-        echo "Status: PASS (script completed)"
-
-    fi
+    echo "Result: PASS | Atlas preparation"
 
 fi
 
@@ -251,210 +294,138 @@ fi
 
 
 # ------------------------------------------------------------
-# Optional FA Thresholding and Sensitivity Analysis
+# FA thresholding
 # ------------------------------------------------------------
+# Intersect valid tensor voxels with the requested inclusive FA threshold.
+# Its single-file output check is handled by check_nonempty_file.
+decide_run_status "FA thresholding" "$FA_THRESHOLD_MODE" \
+    check_nonempty_file "$FA_MASK"
 
-# Create FA threshold mask
-CURRENT_STAGE="FA thresholding"
-echo "===== FA thresholding | Mode: $FA_THRESHOLD_MODE ====="
+if [[ "$RUN_STATUS" == "RUN" ]]; then
 
-if [[ "$FA_THRESHOLD_MODE" == "SKIP" ]]; then
+    python3 -u "$SCRIPTS_ROOT/$FA_THRESHOLD_SCRIPT" \
+        "$DTI_PREFIX" \
+        --threshold "$FA_THRESHOLD" \
+        --output-dir "$FA_THRESHOLD_OUTPUT_DIR" \
+        2>&1 | tee -a "$RUN_LOG_DIR/fa_thresholding.log"
 
-    echo "Action: SKIP | Reason: Disabled in configuration"
-    echo "Status: SKIP"
+    echo "Result: PASS | FA thresholding"
 
-else
+fi
 
-    # Identify the DTI outputs and expected thresholded FA mask.
-    DTI_PREFIX="$SUBJECT_OUTPUT_DIR/diffusion_modeling/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}"
 
-    FA_THRESHOLD_TAG="$(python3 -c 'import sys; import numpy as np; print(np.format_float_positional(float(sys.argv[1]), trim="-").replace(".", "p"))' "$FA_THRESHOLD")"
 
-    FA_MASK="$FA_THRESHOLD_OUTPUT_DIR/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}_mask.nii.gz"
 
-    # In AUTO mode, reuse the existing nonempty mask.
-    if [[ "$FA_THRESHOLD_MODE" == "AUTO" && -s "$FA_MASK" ]]; then
+# ------------------------------------------------------------
+# FA sensitivity analysis
+# ------------------------------------------------------------
+# Quantify anatomical ROI retention across FA thresholds and optionally plot.
+# Use the exact same parameters for output validation and report generation.
+#TODO: Figure out how to move the args into the config file or bash script with the python script within
+FA_SENSITIVITY_ARGS=(
+    "$DTI_PREFIX"
+    "$ATLAS_DWI"
+    --thresholds "${FA_THRESHOLDS[@]}"
+    --focus "$FA_FOCUS_THRESHOLD"
+    --output-dir "$FA_SENSITIVITY_OUTPUT_DIR"
+)
 
-        echo "Action: REUSE | Reason: Nonempty FA threshold mask exists"
-        echo "Status: REUSE"
+if [[ "$PLOT_FA_SENSITIVITY" == "true" ]]; then
+    FA_SENSITIVITY_ARGS+=(--plot)
+fi
+
+decide_run_status "FA sensitivity analysis" "$FA_SENSITIVITY_MODE" \
+    python3 -u "$SCRIPTS_ROOT/$CHECK_FA_SENSITIVITY_OUTPUTS_SCRIPT" \
+        "${FA_SENSITIVITY_ARGS[@]}"
+
+if [[ "$RUN_STATUS" == "RUN" ]]; then
+
+    python3 -u "$SCRIPTS_ROOT/$FA_SENSITIVITY_SCRIPT" \
+        "${FA_SENSITIVITY_ARGS[@]}" \
+        2>&1 | tee -a "$RUN_LOG_DIR/fa_sensitivity_analysis.log"
+
+    echo "Result: PASS | FA sensitivity analysis"
+
+fi
+
+
+
+
+# ------------------------------------------------------------
+# FA-restricted tractography mask preparation
+# ------------------------------------------------------------
+# Generate FA-restricted anatomical ROIs and a restricted tracking domain.
+# The master decides whether complete existing outputs can be reused.
+decide_run_status "FA-restricted tractography masks" "$TRACT_MASKS_MODE" \
+    python3 -u "$SCRIPTS_ROOT/$CHECK_TRACT_MASKS_SCRIPT" \
+        "$TRACT_MASK_DIR" \
+        --expected-rois 82
+
+if [[ "$RUN_STATUS" == "RUN" ]]; then
+
+    python3 -u "$SCRIPTS_ROOT/$PREPARE_TRACTOGRAPHY_MASKS_SCRIPT" \
+        "$ROI_DIR" \
+        "$FA_MASK" \
+        "$BEDPOSTX_MASK" \
+        --output-dir "$TRACT_MASK_DIR" \
+        --expected-rois 82 \
+        2>&1 | tee -a "$RUN_LOG_DIR/tractography_masks.log"
+
+    echo "Result: PASS | FA-restricted tractography masks"
+
+fi
+
+
+
+
+# ------------------------------------------------------------
+# Run probabilistic tractography (optional)
+# ------------------------------------------------------------
+# Run each anatomical seed ROI against all classification targets.
+# AUTO reuses complete results or resumes only unfinished ROIs.
+# FORCE regenerates all ROIs using a fresh output session.
+
+decide_run_status "Probabilistic tractography" "$TRACTOGRAPHY_MODE" \
+    bash "$SCRIPTS_ROOT/$CHECK_TRACTOGRAPHY_OUTPUTS_SCRIPT" \
+        "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
+
+if [[ "$RUN_STATUS" == "RUN" ]]; then
+
+    # The master defines exactly which seed ROIs must be processed.
+    PROBTRACKX_PLAN="$RUN_LOG_DIR/probtrackx_work_plan.txt"
+
+    if [[ "$TRACTOGRAPHY_MODE" == "FORCE" ]]; then
+
+        # Force regeneration of every ROI without invoking reuse validation.
+        {
+            echo "RESET"
+            awk -F, 'NR > 1 && $1 != "" {print $1}' \
+                "$ROI_DIR/roi_manifest.csv"
+        } > "$PROBTRACKX_PLAN"
 
     else
 
-        echo "Action: RUN | Reason: $FA_THRESHOLD_MODE requires mask generation"
-
-        # Execute FA thresholding and save its detailed output in a separate stage log.
-        # Output is also forwarded to the terminal and the master pipeline log.
-        PIPELINE_STAGE_MODE="$FA_THRESHOLD_MODE" \
-            python3 -u "$SCRIPTS_ROOT/$FA_THRESHOLD_SCRIPT" \
-           "$DTI_PREFIX" \
-           --threshold "$FA_THRESHOLD" \
-            --output-dir "$FA_THRESHOLD_OUTPUT_DIR" \
-            2>&1 | tee -a "$RUN_LOG_DIR/fa_thresholding.log"
-
-        echo "Status: PASS (script completed)"
+        # AUTO: The read-only validator selects unfinished or stale ROIs.
+        bash "$SCRIPTS_ROOT/$CHECK_TRACTOGRAPHY_OUTPUTS_SCRIPT" \
+            "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH" \
+            --plan > "$PROBTRACKX_PLAN"
 
     fi
 
-fi
+    echo "Work plan: $PROBTRACKX_PLAN"
+    echo "Plan type: $(head -n 1 "$PROBTRACKX_PLAN")"
+    echo "Seed ROIs scheduled: $(($(wc -l < "$PROBTRACKX_PLAN") - 1))"
 
+    # Processing child runs only the ROIs explicitly listed in the plan.
+    bash "$SCRIPTS_ROOT/$TRACTOGRAPHY_SCRIPT" \
+        "$SUBJECT_ID" \
+        "$VISIT_ID" \
+        "$CONFIG_PATH" \
+        --plan "$PROBTRACKX_PLAN"
 
-
-
-
-# FA Sensitivity Analysis
-CURRENT_STAGE="FA sensitivity analysis"
-echo "===== FA sensitivity analysis | Mode: $FA_SENSITIVITY_MODE ====="
-
-if [[ "$FA_SENSITIVITY_MODE" == "SKIP" ]]; then
-
-    echo "Action: SKIP | Reason: Disabled in configuration"
-    echo "Status: SKIP"
-
-else
-
-    # Identify the DTI outputs and resampled anatomical atlas.
-    DTI_PREFIX="$SUBJECT_OUTPUT_DIR/diffusion_modeling/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}"
-    ATLAS_DWI="$ATLAS_OUTPUT_DIR/DK_ASEG/DK_ASEG_in_DWI.nii.gz"
-
-    # Assemble the sensitivity analysis arguments.
-    FA_SENSITIVITY_ARGS=(
-        "$DTI_PREFIX"
-        "$ATLAS_DWI"
-        --thresholds "${FA_THRESHOLDS[@]}"
-        --focus "$FA_FOCUS_THRESHOLD"
-    )
-
-    # Append the optional plotting flag.
-    if [[ "$PLOT_FA_SENSITIVITY" == "true" ]]; then
-        FA_SENSITIVITY_ARGS+=(--plot)
-    fi
-
-    # No output validator is connected yet; AUTO runs the analysis script.
-    echo "Action: RUN | Reason: $FA_SENSITIVITY_MODE requested (no AUTO output checker yet)"
-
-    PIPELINE_STAGE_MODE="$FA_SENSITIVITY_MODE" \
-        python3 -u "$SCRIPTS_ROOT/$FA_SENSITIVITY_SCRIPT" \
-            "${FA_SENSITIVITY_ARGS[@]}"
-
-    echo "Status: PASS (script completed)"
+    echo "Result: PASS | Probabilistic tractography"
 
 fi
-
-
-
-
-
-# Optional FA-restricted tractography mask preparation
-CURRENT_STAGE="FA-restricted tractography masks"
-echo "===== FA-restricted tractography masks | Mode: $TRACT_MASKS_MODE ====="
-
-if [[ "$TRACT_MASKS_MODE" == "SKIP" ]]; then
-
-    echo "Action: SKIP | Reason: Disabled in configuration"
-    echo "Status: SKIP"
-
-else
-
-    # Locate the anatomical ROIs and previously generated FA threshold mask.
-    ROI_DIR="$ROI_OUTPUT_DIR/DK_ASEG"
-
-    FA_THRESHOLD_TAG="$(python3 -c 'import sys; import numpy as np; print(np.format_float_positional(float(sys.argv[1]), trim="-").replace(".", "p"))' "$FA_THRESHOLD")"
-
-    FA_MASK="$FA_THRESHOLD_OUTPUT_DIR/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}_mask.nii.gz"
-
-    TRACT_MASK_DIR="$TRACTOGRAPHY_MASK_OUTPUT_DIR/DK_ASEG/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}"
-
-    # Determine whether existing mask outputs can be reused.
-    RUN_TRACT_MASK_PREP=true
-
-    if [[ "$TRACT_MASKS_MODE" == "AUTO" && -d "$TRACT_MASK_DIR" ]]; then
-
-        # Check for the expected tracking mask, ROI manifest, and ROI mask directory.
-        if [[ ! -s "$TRACT_MASK_DIR/tracking_mask.nii.gz" ||
-              ! -s "$TRACT_MASK_DIR/roi_manifest.csv" ||
-              ! -d "$TRACT_MASK_DIR/roi_masks" ]]; then
-
-            echo "ERROR: Incomplete tractography mask directory: $TRACT_MASK_DIR" >&2
-            exit 1
-        fi
-
-        NUM_MASKS="$(find "$TRACT_MASK_DIR/roi_masks" -type f -name 'FA_ROI_*.nii.gz' | wc -l | tr -d '[:space:]')"
-
-        NUM_MANIFEST_ROWS="$(($(wc -l < "$TRACT_MASK_DIR/roi_manifest.csv") - 1))"
-
-        if [[ "$NUM_MASKS" -ne 82 || "$NUM_MANIFEST_ROWS" -ne 82 ]]; then
-
-            echo "ERROR: Restricted ROI outputs failed the count check (masks=$NUM_MASKS, manifest_entries=$NUM_MANIFEST_ROWS)." >&2
-            exit 1
-        fi
-
-        echo "Action: REUSE | Reason: Existing FA-restricted masks passed validation ($NUM_MASKS ROIs)"
-        echo "Status: REUSE"
-        RUN_TRACT_MASK_PREP=false
-
-    elif [[ "$TRACT_MASKS_MODE" == "AUTO" && -e "$TRACT_MASK_DIR" ]]; then
-
-        echo "ERROR: Expected a directory at $TRACT_MASK_DIR" >&2
-        exit 1
-
-    elif [[ "$TRACT_MASKS_MODE" == "FORCE" && -e "$TRACT_MASK_DIR" ]]; then
-
-        # Forced replacement must be implemented safely in the mask preparation script.
-        echo "ERROR: FORCE cannot safely replace an existing mask directory yet: $TRACT_MASK_DIR" >&2
-        exit 1
-
-    fi
-
-    # Generate new masks when AUTO finds none or FORCE has no existing directory.
-    if [[ "$RUN_TRACT_MASK_PREP" == "true" ]]; then
-
-        echo "Action: RUN | Reason: $TRACT_MASKS_MODE requires mask generation"
-
-        PIPELINE_STAGE_MODE="$TRACT_MASKS_MODE" \
-            python3 -u "$SCRIPTS_ROOT/$PREPARE_TRACTOGRAPHY_MASKS_SCRIPT" \
-                "$ROI_DIR" \
-                "$FA_MASK" \
-                "$BEDPOSTX_MASK" \
-                --output-dir "$TRACT_MASK_DIR" \
-                --expected-rois 82
-
-        echo "Status: PASS (script completed)"
-
-    fi
-
-fi
-
-
-
-
-
-# ------------------------------------------------------------
-# Run tractography (optional)
-# ------------------------------------------------------------
-# Probabilistic tractography using FSL's probtrackx2
-CURRENT_STAGE="Probabilistic tractography"
-echo "===== Probabilistic tractography | Mode: $TRACTOGRAPHY_MODE ====="
-
-if [[ "$TRACTOGRAPHY_MODE" == "SKIP" ]]; then
-
-    echo "Action: SKIP | Reason: Disabled in configuration"
-    echo "Status: SKIP"
-
-else
-
-    # No complete-output validator is connected yet; AUTO runs the child script.
-    echo "Action: RUN | Reason: $TRACTOGRAPHY_MODE requested (no AUTO output checker yet)"
-
-    PIPELINE_STAGE_MODE="$TRACTOGRAPHY_MODE" \
-        bash "$SCRIPTS_ROOT/$TRACTOGRAPHY_SCRIPT" \
-            "$SUBJECT_ID" \
-            "$VISIT_ID" \
-            "$CONFIG_PATH"
-
-    echo "Status: PASS (script completed; individual ROI reuse is controlled by the child)"
-
-fi
-
 
 
 
@@ -468,9 +439,7 @@ fi
 
 
 
-
 # ------------------------------------------------------------
 # Completion
 # ------------------------------------------------------------
-echo "Pipeline finished for subject $SUBJECT_ID , visit $VISIT_ID"
-
+echo "Pipeline finished for subject $SUBJECT_ID, visit $VISIT_ID (connectome construction not yet enabled)."

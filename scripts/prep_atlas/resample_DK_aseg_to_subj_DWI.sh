@@ -9,6 +9,7 @@ set -euo pipefail
 # the subject's diffusion space, verify atlas
 # integrity, generate individual anatomical ROI
 # masks, and verify the generated masks.
+# Execution and reuse decisions are controlled by the master pipeline.
 
 
 
@@ -26,15 +27,6 @@ SCRIPTS_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_PATH="${3:-$SCRIPTS_ROOT/config/config_common.sh}"
 
 source "$CONFIG_PATH"
-
-# Read the execution mode passed by the master script.
-# If run independently, use the atlas mode defined in the configuration.
-STAGE_MODE="${PIPELINE_STAGE_MODE:-${ATLAS_PREP_MODE:-AUTO}}"
-
-case "$STAGE_MODE" in
-    SKIP|AUTO|FORCE) ;;
-    *) echo "ERROR: Invalid atlas preparation mode: $STAGE_MODE" >&2; exit 1 ;;
-esac
 
 # Define atlas and ROI output paths
 ATLAS_DIR="$ATLAS_OUTPUT_DIR/DK_ASEG"
@@ -60,28 +52,10 @@ fi
 echo "===== DK + aseg atlas preparation ====="
 echo "Subject: $SUBJECT_ID"
 echo "Visit: $VISIT_ID"
-echo "Execution mode: $STAGE_MODE"
 echo "Original atlas: $ATLAS_DK_ASEG"
 echo "Diffusion reference: $BEDPOSTX_MASK"
 echo "Resampled atlas: $ATLAS_DWI"
 echo "ROI directory: $ROI_DIR"
-
-
-
-
-# ------------------------------
-# Check stage execution mode
-# ------------------------------
-# The master script normally decides whether to run or reuse atlas outputs.
-# This child script processes the atlas whenever it is invoked in AUTO or FORCE.
-# FORCE overwrites the expected outputs; it does not delete other files.
-
-if [[ "$STAGE_MODE" == "SKIP" ]]; then
-    echo "Action: SKIP | Reason: Atlas preparation disabled."
-    exit 0
-fi
-
-echo "Action: RUN | Reason: Atlas preparation requested ($STAGE_MODE)."
 
 
 
@@ -200,4 +174,3 @@ echo "PASS: Anatomical atlas preparation completed."
 echo "Resampled atlas: $ATLAS_DWI"
 echo "Anatomical ROI masks: $ROI_DIR"
 echo "ROI manifest: $ROI_DIR/roi_manifest.csv"
-
