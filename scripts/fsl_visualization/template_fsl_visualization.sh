@@ -44,18 +44,7 @@
 #
 # IMPORTANT: Flags are command-specific. For example, -V in FSLeyes
 # reports the version, whereas -V in fslstats reports nonzero volume.
-#
-# Command structure:
-#   fsleyes [global options] IMAGE1 [image1 options] IMAGE2 [image2 options] ...
-#   Options after each image apply to that image, until the next image.
-#   A backslash (\) at the END of a line tells the shell to continue
-#   the SAME command on the next line; it is not an FSLeyes option.
-#   Do not put spaces or comments after a continuation backslash.
-#   Do not put blank lines or comments inside a continued command.
-#   The LAST line has no backslash.
-#   Use straight ASCII double quotes around paths, as shown below.
-#   Put inline comments AFTER the closing quote (not inside it).
-#   A forward slash (/) separates directories; it does not continue a command.
+
 
 
 # ------------------------------------------------------------

@@ -109,7 +109,8 @@ for MODE_NAME in \
     FA_THRESHOLD_MODE \
     FA_SENSITIVITY_MODE \
     TRACT_MASKS_MODE \
-    TRACTOGRAPHY_MODE; do
+    TRACTOGRAPHY_MODE \
+    SC_BUILD_RAW_MODE; do
 
     MODE_VALUE="${!MODE_NAME:-}"
 
@@ -186,8 +187,16 @@ decide_run_status() {
     esac
 }
 
-# A one-file reuse check does not warrant a separate validation script.
-check_nonempty_file() { [[ -s "$1" ]] || return 10; }
+
+# Check whether all specified output files exist and are nonempty.
+# Return 0 if reusable, or 10 if any file is missing/empty.
+# ------------------------------------------------------------
+check_nonempty_files() {
+    local file
+    for file in "$@"; do
+        [[ -s "$file" ]] || return 10
+    done
+}
 
 
 
@@ -211,6 +220,7 @@ echo "Tractography masks:   $TRACT_MASKS_MODE"
 echo "Tractography:         $TRACTOGRAPHY_MODE"
 echo "Atlas script:         $PREPARE_ATLAS_SCRIPT"
 echo "Tractography script:  $TRACTOGRAPHY_SCRIPT"
+echo "Raw SC construction:  $SC_BUILD_RAW_MODE"
 
 echo "============================================"
 
@@ -220,7 +230,6 @@ echo "============================================"
 # ------------------------------------------------------------
 # Check software environment and input files
 # ------------------------------------------------------------
-# Always validate the pipeline environment and required inputs before processing.
 CURRENT_STAGE="Input validation"
 echo "===== Input validation ====="
 echo "Decision: RUN | Required preflight checks"
@@ -236,24 +245,6 @@ echo "Result: PASS | Input validation"
 
 
 # ------------------------------------------------------------
-# Identify shared outputs used by multiple stages
-# ------------------------------------------------------------
-# Derive paths once so downstream stages use the same DTI, atlas, and FA outputs.
-# Atlas selection is DK + aseg until the atlas-agnostic refactor.
-DTI_PREFIX="$SUBJECT_OUTPUT_DIR/diffusion_modeling/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}"
-ATLAS_DWI="$ATLAS_OUTPUT_DIR/DK_ASEG/DK_ASEG_in_DWI.nii.gz"
-ROI_DIR="$ROI_OUTPUT_DIR/DK_ASEG"
-
-FA_THRESHOLD_TAG="$(python3 -c 'import sys; import numpy as np; print(np.format_float_positional(float(sys.argv[1]), trim="-").replace(".", "p"))' "$FA_THRESHOLD")"
-
-FA_MASK="$FA_THRESHOLD_OUTPUT_DIR/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}_mask.nii.gz"
-
-TRACT_MASK_DIR="$TRACTOGRAPHY_MASK_OUTPUT_DIR/DK_ASEG/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}"
-
-
-
-
-# ------------------------------------------------------------
 # Run diffusion tensor modeling (optional)
 # ------------------------------------------------------------
 # Select b0 and the requested diffusion shell, fit OLS/WLS tensors, and run QC.
@@ -262,12 +253,9 @@ decide_run_status "Diffusion modeling" "$DIFFUSION_MODELING_MODE" \
         "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
 
 if [[ "$RUN_STATUS" == "RUN" ]]; then
-
     bash "$SCRIPTS_ROOT/$DIFFUSION_MODELING_SCRIPT" \
         "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
-
     echo "Result: PASS | Diffusion modeling"
-
 fi
 
 
@@ -282,12 +270,9 @@ decide_run_status "Atlas preparation" "$ATLAS_PREP_MODE" \
         "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
 
 if [[ "$RUN_STATUS" == "RUN" ]]; then
-
     bash "$SCRIPTS_ROOT/$PREPARE_ATLAS_SCRIPT" \
         "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH"
-
     echo "Result: PASS | Atlas preparation"
-
 fi
 
 
@@ -297,20 +282,17 @@ fi
 # FA thresholding
 # ------------------------------------------------------------
 # Intersect valid tensor voxels with the requested inclusive FA threshold.
-# Its single-file output check is handled by check_nonempty_file.
+# Its single-file output check is handled by check_nonempty_files.
 decide_run_status "FA thresholding" "$FA_THRESHOLD_MODE" \
-    check_nonempty_file "$FA_MASK"
+    check_nonempty_files "$FA_MASK"
 
 if [[ "$RUN_STATUS" == "RUN" ]]; then
-
     python3 -u "$SCRIPTS_ROOT/$FA_THRESHOLD_SCRIPT" \
         "$DTI_PREFIX" \
         --threshold "$FA_THRESHOLD" \
         --output-dir "$FA_THRESHOLD_OUTPUT_DIR" \
         2>&1 | tee -a "$RUN_LOG_DIR/fa_thresholding.log"
-
     echo "Result: PASS | FA thresholding"
-
 fi
 
 
@@ -339,13 +321,10 @@ decide_run_status "FA sensitivity analysis" "$FA_SENSITIVITY_MODE" \
         "${FA_SENSITIVITY_ARGS[@]}"
 
 if [[ "$RUN_STATUS" == "RUN" ]]; then
-
     python3 -u "$SCRIPTS_ROOT/$FA_SENSITIVITY_SCRIPT" \
         "${FA_SENSITIVITY_ARGS[@]}" \
         2>&1 | tee -a "$RUN_LOG_DIR/fa_sensitivity_analysis.log"
-
     echo "Result: PASS | FA sensitivity analysis"
-
 fi
 
 
@@ -362,7 +341,6 @@ decide_run_status "FA-restricted tractography masks" "$TRACT_MASKS_MODE" \
         --expected-rois 82
 
 if [[ "$RUN_STATUS" == "RUN" ]]; then
-
     python3 -u "$SCRIPTS_ROOT/$PREPARE_TRACTOGRAPHY_MASKS_SCRIPT" \
         "$ROI_DIR" \
         "$FA_MASK" \
@@ -370,9 +348,7 @@ if [[ "$RUN_STATUS" == "RUN" ]]; then
         --output-dir "$TRACT_MASK_DIR" \
         --expected-rois 82 \
         2>&1 | tee -a "$RUN_LOG_DIR/tractography_masks.log"
-
     echo "Result: PASS | FA-restricted tractography masks"
-
 fi
 
 
@@ -395,21 +371,17 @@ if [[ "$RUN_STATUS" == "RUN" ]]; then
     PROBTRACKX_PLAN="$RUN_LOG_DIR/probtrackx_work_plan.txt"
 
     if [[ "$TRACTOGRAPHY_MODE" == "FORCE" ]]; then
-
         # Force regeneration of every ROI without invoking reuse validation.
         {
             echo "RESET"
             awk -F, 'NR > 1 && $1 != "" {print $1}' \
                 "$ROI_DIR/roi_manifest.csv"
         } > "$PROBTRACKX_PLAN"
-
     else
-
         # AUTO: The read-only validator selects unfinished or stale ROIs.
         bash "$SCRIPTS_ROOT/$CHECK_TRACTOGRAPHY_OUTPUTS_SCRIPT" \
             "$SUBJECT_ID" "$VISIT_ID" "$CONFIG_PATH" \
             --plan > "$PROBTRACKX_PLAN"
-
     fi
 
     echo "Work plan: $PROBTRACKX_PLAN"
@@ -422,9 +394,7 @@ if [[ "$RUN_STATUS" == "RUN" ]]; then
         "$VISIT_ID" \
         "$CONFIG_PATH" \
         --plan "$PROBTRACKX_PLAN"
-
     echo "Result: PASS | Probabilistic tractography"
-
 fi
 
 
@@ -433,8 +403,23 @@ fi
 # ------------------------------------------------------------
 # Construct structural connectome
 # ------------------------------------------------------------
-# bash "$SCRIPTS_ROOT/$EXTRACT_EDGES_SCRIPT"
-# bash "$SCRIPTS_ROOT/$BUILD_MATRIX_SCRIPT"
+# Calculate the raw directed SC matrix from completed Probtrackx
+decide_run_status "Raw SC construction" "$SC_BUILD_RAW_MODE" \
+    check_nonempty_files \
+        "$SC_DIR/SC_raw_directed.csv" \
+        "$SC_DIR/roi_metadata.csv" \
+        "$SC_DIR/raw_SC_provenance.json"
+
+if [[ "$RUN_STATUS" == "RUN" ]]; then
+    bash "$SCRIPTS_ROOT/$SC_BUILD_RAW_SCRIPT" \
+        "$SUBJECT_ID" \
+        "$VISIT_ID" \
+        "$CONFIG_PATH"
+    echo "Result: PASS | Raw SC construction"
+fi
+
+
+# Calculate normalized SC from raw SC
 
 
 
@@ -442,4 +427,4 @@ fi
 # ------------------------------------------------------------
 # Completion
 # ------------------------------------------------------------
-echo "Pipeline finished for subject $SUBJECT_ID, visit $VISIT_ID (connectome construction not yet enabled)."
+echo "Pipeline finished for subject $SUBJECT_ID, visit $VISIT_ID."

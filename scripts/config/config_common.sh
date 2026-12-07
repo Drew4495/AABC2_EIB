@@ -6,36 +6,13 @@
 # FORCE = Request regeneration regardless of existing outputs
 
 DIFFUSION_MODELING_MODE="SKIP"
-ATLAS_PREP_MODE="AUTO"
-FA_THRESHOLD_MODE="AUTO"
+ATLAS_PREP_MODE="SKIP"
+FA_THRESHOLD_MODE="SKIP"
 FA_SENSITIVITY_MODE="SKIP"
-TRACT_MASKS_MODE="AUTO"
-TRACTOGRAPHY_MODE="AUTO"
-
-
-
-
-# --------------------------------------------
-# Optional Booleans
-# --------------------------------------------
-# Diffusion-related
-RUN_DIFFUSION_MODELING=false
-RUN_FA_SENSITIVITY_ANALYSIS=false
-CREATE_FA_THRESHOLD_MASK=false
-PLOT_FA_SENSITIVITY=true
-
-# Tractography related
-CREATE_TRACTOGRAPHY_MASKS=true
-RUN_TRACTOGRAPHY=true
-CREATE_TRACTOGRAM=false # Optional tractogram generation (.trk file) for each seed roi.
-
-# Reusing existing outputs - KEEP TRUE UNLESS YOU WANT TO RE-RUN SPECIFIC STEPS
-# - indicates that the pipeline should skip steps that have already been completed and use existing outputs.
-REUSE_EXISTING_ATLAS_PREP_WHEN_POSSIBLE=true # Atlas prep = resampling anatomical atlas into diffusion space.
-#REUSE_EXISTING_DTI_FIT_WHEN_POSSIBLE=true # DTI fitting = diffusion tensor modeling.
-#REUSE_EXISTING_TRACTOGRAPHY_MASKS_WHEN_POSSIBLE=true # Tractography masks = seed,
-
-
+TRACT_MASKS_MODE="SKIP"
+TRACTOGRAPHY_MODE="SKIP"
+SC_BUILD_RAW_MODE="AUTO"
+SC_BUILD_NORMALIZED_MODE="SKIP"
 
 
 # --------------------------------------------
@@ -60,9 +37,7 @@ CHECK_TRACT_MASKS_SCRIPT="tractography/check_existing_tractography_masks.py"
 CHECK_TRACTOGRAPHY_OUTPUTS_SCRIPT="tractography/check_existing_probtrackx_outputs.sh"
 TRACTOGRAPHY_SCRIPT="tractography/run_probtracx_on_bedpostx_parallelmac.sh"
 
-EXTRACT_EDGES_SCRIPT="build_connectome/extract_edges.sh"
-
-BUILD_MATRIX_SCRIPT="connectome/build_matrix.sh"
+SC_BUILD_RAW_SCRIPT="pipelines/pipeline_AABC2_bedpostx_to_SC/SC_construction/run_SC_construction.sh"
 
 
 
@@ -126,6 +101,7 @@ TRACTOGRAPHY_MASK_OUTPUT_DIR="$SUBJECT_OUTPUT_DIR/tractography_masks"
 
 
 
+
 # --------------------------------------------
 # Diffusion Modeling Parameters
 # --------------------------------------------
@@ -136,7 +112,8 @@ DTI_FIT_METHOD="WLS"
 
 
 
-# --------------------------------------------
+# ------------
+# --------------------------------
 # FA Thresholding and  Sensitivity Analysis
 # --------------------------------------------
 ### FA Thresholding  -----------------------------------------------
@@ -146,10 +123,12 @@ FA_THRESHOLD=0.18
 ### FA sensitivity analysis ----------------------------------------------
 # FA thresholds to evaluate (0–1, inclusive).
 # Only voxels with valid tensor estimates are considered.
+PLOT_FA_SENSITIVITY=true
 FA_THRESHOLDS=(0.00 0.10 0.15 0.18 0.20 0.25 0.30)
 # Threshold for detailed ROI retention reporting.
 # Must be included in FA_THRESHOLDS; does not affect tractography.
 FA_FOCUS_THRESHOLD=0.18
+
 
 
 
@@ -176,6 +155,34 @@ DISTANCE_WEIGHTING=unweighted # unweighted distance_weighted (--pd)
 
 # Number of seed ROIs to process concurrently for tractography.
 MAX_PARALLEL_ROIS=2
+
+
+
+
+
+# --------------------------------------------
+# Derived output paths
+# --------------------------------------------
+# Construct paths using the selected processing parameters.
+# These paths are shared by the MASTER and child scripts.
+
+# Diffusion tensor modeling
+DTI_PREFIX="$SUBJECT_OUTPUT_DIR/diffusion_modeling/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}"
+
+# Atlas preparation
+ATLAS_DWI="$ATLAS_OUTPUT_DIR/DK_ASEG/DK_ASEG_in_DWI.nii.gz"
+ROI_DIR="$ROI_OUTPUT_DIR/DK_ASEG"
+
+# FA thresholding
+FA_THRESHOLD_TAG="$(python3 -c 'import sys; import numpy as np; print(np.format_float_positional(float(sys.argv[1]), trim="-").replace(".", "p"))' "$FA_THRESHOLD")"
+FA_MASK="$FA_THRESHOLD_OUTPUT_DIR/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}_mask.nii.gz"
+
+# Tractography mask preparation
+TRACT_MASK_DIR="$TRACTOGRAPHY_MASK_OUTPUT_DIR/DK_ASEG/dti_b${DTI_SHELL}_${DTI_FIT_METHOD}_FA_ge_${FA_THRESHOLD_TAG}"
+
+# Structural connectivity construction
+SC_DIR="$SC_OUTPUT_DIR/$ATLAS_NAME/$FA_RESTRICTION/$DISTANCE_WEIGHTING"
+
 
 
 

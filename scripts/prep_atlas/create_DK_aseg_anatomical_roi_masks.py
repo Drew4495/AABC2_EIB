@@ -66,6 +66,32 @@ if missing:
     raise ValueError(f"Missing expected anatomical labels: {missing}")
 
 
+
+
+# ------------------------------
+# Load anatomical region names
+# ------------------------------
+# Map FreeSurfer atlas label IDs to their anatomical names.
+lut_path = CONFIG_DIR / "FreeSurferColorLUT.txt"
+
+region_names = {}
+
+with lut_path.open() as f:
+    for line in f:
+        fields = line.split("#", 1)[0].split()
+
+        if len(fields) >= 2 and fields[0].isdigit():
+            region_names[int(fields[0])] = fields[1]
+
+# Ensure every selected ROI has a recognized anatomical name.
+missing_names = [label for label in ROI_LABELS if label not in region_names]
+
+if missing_names:
+    raise ValueError(f"Missing anatomical names for ROI labels: {missing_names}")
+
+
+
+
 # ------------------------------
 # Generate anatomical ROI masks
 # ------------------------------
@@ -106,10 +132,13 @@ for label in ROI_LABELS:
     manifest.append({
         "label_id": label,
         "hemisphere": hemisphere,
+        "region_name": region_names[label],
         "region_type": region_type,
         "filename": filename,
         "n_voxels": n_voxels
     })
+
+
 
 
 # ------------------------------
@@ -123,6 +152,7 @@ with open(manifest_path, "w", newline="") as f:
         fieldnames=[
             "label_id",
             "hemisphere",
+            "region_name",
             "region_type",
             "filename",
             "n_voxels"
