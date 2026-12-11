@@ -11,8 +11,8 @@ FA_THRESHOLD_MODE="SKIP"
 FA_SENSITIVITY_MODE="SKIP"
 TRACT_MASKS_MODE="SKIP"
 TRACTOGRAPHY_MODE="SKIP"
-SC_BUILD_RAW_MODE="AUTO"
-SC_BUILD_NORMALIZED_MODE="SKIP"
+SC_BUILD_RAW_MODE="SKIP"
+SC_BUILD_NORMALIZED_MODE="AUTO"
 
 
 # --------------------------------------------
@@ -38,7 +38,7 @@ CHECK_TRACTOGRAPHY_OUTPUTS_SCRIPT="tractography/check_existing_probtrackx_output
 TRACTOGRAPHY_SCRIPT="tractography/run_probtracx_on_bedpostx_parallelmac.sh"
 
 SC_BUILD_RAW_SCRIPT="pipelines/pipeline_AABC2_bedpostx_to_SC/SC_construction/run_SC_construction.sh"
-
+SC_BUILD_NORMALIZED_SCRIPT="pipelines/pipeline_AABC2_bedpostx_to_SC/SC_normalization/run_SC_normalization.sh"
 
 
 

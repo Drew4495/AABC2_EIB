@@ -110,7 +110,8 @@ for MODE_NAME in \
     FA_SENSITIVITY_MODE \
     TRACT_MASKS_MODE \
     TRACTOGRAPHY_MODE \
-    SC_BUILD_RAW_MODE; do
+    SC_BUILD_RAW_MODE \
+    SC_BUILD_NORMALIZED_MODE; do
 
     MODE_VALUE="${!MODE_NAME:-}"
 
@@ -221,6 +222,7 @@ echo "Tractography:         $TRACTOGRAPHY_MODE"
 echo "Atlas script:         $PREPARE_ATLAS_SCRIPT"
 echo "Tractography script:  $TRACTOGRAPHY_SCRIPT"
 echo "Raw SC construction:  $SC_BUILD_RAW_MODE"
+echo "SC normalization:     $SC_BUILD_NORMALIZED_MODE"
 
 echo "============================================"
 
@@ -419,7 +421,18 @@ if [[ "$RUN_STATUS" == "RUN" ]]; then
 fi
 
 
-# Calculate normalized SC from raw SC
+# Calculate normalized SC from raw SC (No checks for now)
+CURRENT_STAGE="SC normalization"
+
+if [[ "$SC_BUILD_NORMALIZED_MODE" != "SKIP" ]]; then
+    bash "$SCRIPTS_ROOT/pipelines/pipeline_AABC2_bedpostx_to_SC/SC_normalization/run_SC_normalization.sh" \
+        "$SUBJECT_ID" \
+        "$VISIT_ID" \
+        "$CONFIG_PATH"
+    echo "Result: PASS | SC normalization"
+else
+    echo "Result: SKIP | SC normalization"
+fi
 
 
 
