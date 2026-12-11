@@ -12,6 +12,46 @@ caffeinate -i bash MASTER_pipeline_AABC2_bedpostx_to_SC.sh \
 
 
 
+
+# ============================================================
+# To run QC for raw SC
+# ============================================================
+
+conda activate AABC2_EIB
+
+# Define participant and visit
+SUBJECT_ID="HCA6000030"
+VISIT_ID="V1"
+
+# Define root directories
+PROJECT_ROOT="/Users/apburns2/Codebook/Projects/AABC2_EIB"
+SCRIPTS_ROOT="$PROJECT_ROOT/scripts"
+DATA_ROOT="/Volumes/DOMDATA/HOME/aburns/data/AABC2_BALSA_WUSTL"
+
+# Define tractography configuration
+ATLAS_NAME="DK_ASEG"
+FA_RESTRICTION="FA_seed_target"
+DISTANCE_WEIGHTING="unweighted"
+
+# Define configuration subpath
+SC_SUBPATH="$SUBJECT_ID/$VISIT_ID/$ATLAS_NAME/$FA_RESTRICTION/$DISTANCE_WEIGHTING"
+
+# Define structural connectome input directory (mapped drive)
+SC_DIR="$DATA_ROOT/derivatives/$SUBJECT_ID/$VISIT_ID/structural_connectomes/$ATLAS_NAME/$FA_RESTRICTION/$DISTANCE_WEIGHTING"
+
+# Define QC script and output directory (local)
+QC_SC_RAW_SCRIPT="$SCRIPTS_ROOT/qc/QC_SC_raw.py"
+QC_OUTPUT_DIR="$PROJECT_ROOT/qc/raw_SC/$SC_SUBPATH"
+
+# Run raw structural connectome QC
+python "$QC_SC_RAW_SCRIPT" \
+    --raw-sc "$SC_DIR/SC_raw_directed.csv" \
+    --roi-metadata "$SC_DIR/roi_metadata.csv" \
+    --output-dir "$QC_OUTPUT_DIR"
+
+
+
+
 # ============================================================
 # To run QC for normalized SCs
 # ============================================================
@@ -31,6 +71,22 @@ bash "$SCRIPTS_ROOT/qc/run_QC_SC_normalized_all.sh" \
     "$SUBJECT_ID" \
     "$VISIT_ID" \
     "$CONFIG_PATH"
+
+
+
+
+
+
+# ============================================================
+# RUN PER ROI TRACTOGRAPHY FOR ALL ROIs
+# ============================================================
+SUBJECT_ID="HCA6000030"
+VISIT_ID="V1"
+
+SCRIPT="/Users/apburns2/Codebook/Projects/AABC2_EIB/scripts/tractography/run_all_rois_tractogram.sh"
+
+caffeinate -i bash "$SCRIPT" "$SUBJECT_ID" "$VISIT_ID"
+
 
 
 

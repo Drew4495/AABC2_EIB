@@ -130,9 +130,18 @@ def main():
         xticklabels=roi_labels,
         yticklabels=roi_labels,
         square=True,
-        cbar_kws={"label": "SC weight (logarithmic color scale)"},
+        cbar_kws={
+            "shrink": 0.60,
+            "aspect": 30,
+            "pad": 0.02
+        },
         ax=ax
     )
+
+    # Configure color bar appearance.
+    cbar = ax.collections[0].colorbar
+    cbar.set_label("SC weight (log scale)", fontsize=25, labelpad=15)
+    cbar.ax.tick_params(labelsize=18)
 
     ax.set_xticklabels(roi_labels, rotation=90, fontsize=10)
     ax.set_yticklabels(roi_labels, rotation=0, fontsize=10)
@@ -146,6 +155,49 @@ def main():
     plt.close(fig)
 
     print("Saved: SC_log_heatmap.png")
+
+
+
+
+    # --------------------------------------------------------
+    # LINEAR-SCALE SC HEATMAP
+    # --------------------------------------------------------
+    # Visualize normalized connectivity on a linear color scale.
+    # Zero edges and self-connections appear blank.
+
+    fig, ax = plt.subplots(figsize=(20, 22))
+
+    sns.heatmap(
+        SC_offdiag,
+        mask=(SC_offdiag <= 0) | np.eye(n_rois, dtype=bool),
+        cmap="viridis",
+        xticklabels=roi_labels,
+        yticklabels=roi_labels,
+        square=True,
+        cbar_kws={
+            "shrink": 0.60,
+            "aspect": 30,
+            "pad": 0.02
+        },
+        ax=ax
+    )
+
+    cbar = ax.collections[0].colorbar
+    cbar.set_label("SC weight", fontsize=25, labelpad=15)
+    cbar.ax.tick_params(labelsize=18)
+
+    ax.set_xticklabels(roi_labels, rotation=90, fontsize=10)
+    ax.set_yticklabels(roi_labels, rotation=0, fontsize=10)
+
+    ax.set_xlabel("Target ROI", fontsize=20)
+    ax.set_ylabel("Seed ROI", fontsize=20)
+    ax.set_title(f"SC Heatmap (Linear Scale): {matrix_name}", fontsize=22)
+
+    fig.tight_layout()
+    fig.savefig(output_dir / "SC_linear_heatmap.png", dpi=200)
+    plt.close(fig)
+
+    print("Saved: SC_linear_heatmap.png")
 
 
 
